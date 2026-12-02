@@ -13,7 +13,8 @@ Pensato per essere eseguito in automatico piu' volte al giorno (vedi refresh_das
   - lanciato a mano in un terminale con la key scaduta, ne chiede una nuova e la salva nel .env.
 
 Dal 5/11/2026 lo esegue GitHub Actions ogni 15 minuti (.github/workflows/aggiorna-dashboard.yml) e pubblica
-le pagine su GitHub Pages; aggiorna_dashboard.bat avvia lo stesso workflow su richiesta.
+le pagine su GitHub Pages; aggiorna_dashboard.bat avvia lo stesso workflow su richiesta. Il tasto "Aggiorna" della
+dashboard lo avvia con --refresh per il solo account aperto: gli altri vengono rigenerati dai dati salvati.
 
 Gestisce piu' account in un'unica pagina (output/dashboard.html): un selettore in alto cambia
 account all'istante, e ogni account ha il suo indirizzo (dashboard.html#<account>) per aprirlo in
@@ -22,6 +23,7 @@ un'altra finestra. output/index.html riassume tutti gli account.
 Uso:
     python lol_dashboard.py                              # usa RIOT_IDS / RIOT_REGION dal file .env
     python lol_dashboard.py --riot-id "Nome#TAG" --riot-id "Altro#EUW" --count 300 --open
+    python lol_dashboard.py --refresh "Nome#TAG"         # chiede a Riot solo questo account, gli altri dalla cache
 """
 
 from __future__ import annotations
@@ -63,6 +65,7 @@ ENV_FILE = SCRIPT_DIR / ".env"
 DATA_DIR = SCRIPT_DIR / "data"
 STATE_FILE = DATA_DIR / "state.json"        # Riot ID -> PUUID, per lavorare offline se la key e' scaduta
 LP_FILE = DATA_DIR / "lp_history.json"      # Riot ID -> rank a ogni cambiamento (fino al 4/11/2026: uno al giorno)
+UPDATES_FILE = DATA_DIR / "updates.json"    # Riot ID -> ultimo aggiornamento da Riot ed esito, per gli account non aggiornati
 BENCHMARK_FILE = DATA_DIR / "benchmarks.json"  # medie per lega e ruolo, generate da build_benchmarks.py
 TEMPLATE_FILE = SCRIPT_DIR / "dashboard_template.html"
 INDEX_TEMPLATE_FILE = SCRIPT_DIR / "index_template.html"
@@ -486,41 +489,59 @@ def account_slug(game_name: str, tag_line: str) -> str:
 
 
 def update_account(account: dict, client: RiotClient | None, args: argparse.Namespace,
-                   state: dict, lp_history: dict, tiers: dict, calibration: dict | None = None) -> tuple[dict, dict] | None:
+                   state: dict, lp_history: dict, tiers: dict, calibration: dict | None = None,
+                   updates: dict | None = None, fetch: bool = True) -> tuple[dict, dict] | None:
     """Aggiorna un account e ne prepara i dati.
 
+    Con fetch=False non chiede nulla a Riot: rigenera i dati da quelli salvati e mostra l'ora e l'esito
+    dell'ultimo aggiornamento vero (updates), come se la pagina fosse ancora quella di allora.
     Restituisce (dati per la dashboard, riepilogo per la pagina indice), o None se non ci sono dati.
     """
     riot_id, key = account["player"], account["key"]
     puuid = state.get(key)
+    updates = {} if updates is None else updates
     status = {"ok": True, "message": ""}
-    print(f"\n[{datetime.now():%Y-%m-%d %H:%M}] Aggiornamento {riot_id}")
+    generated_at = datetime.now().isoformat(timespec="seconds")
 
-    try:
-        if client is None:
-            raise AuthError("API Key mancante: impostala nel file .env (RIOT_API_KEY=RGAPI-...).")
-        puuid = client.get_puuid(account["name"], account["tag"])
-        state[key] = puuid
-        save_json(STATE_FILE, state)
+    if fetch:
+        print(f"\n[{datetime.now():%Y-%m-%d %H:%M}] Aggiornamento {riot_id}")
+        try:
+            if client is None:
+                raise AuthError("API Key mancante: impostala nel file .env (RIOT_API_KEY=RGAPI-...).")
+            puuid = client.get_puuid(account["name"], account["tag"])
+            state[key] = puuid
+            save_json(STATE_FILE, state)
 
-        match_ids = client.get_match_ids(puuid, args.count)
-        download_new_matches(client, match_ids)
+            match_ids = client.get_match_ids(puuid, args.count)
+            download_new_matches(client, match_ids)
 
-        if match_ids:
-            rank = fetch_rank(client, platform_from_match_id(match_ids[0]), puuid)
-            if rank:
-                record_lp_snapshot(lp_history.setdefault(key, []), rank)
-                save_json(LP_FILE, lp_history)
-    except NotFoundError:
-        print(f"Account '{riot_id}' non trovato. Controlla nome, tag e regione.")
-        return None
-    except RiotAPIError as exc:
-        status = {"ok": False, "message": f"Aggiornamento non riuscito il {datetime.now():%d/%m %H:%M}: {exc}"}
-        print(status["message"])
+            if match_ids:
+                rank = fetch_rank(client, platform_from_match_id(match_ids[0]), puuid)
+                if rank:
+                    record_lp_snapshot(lp_history.setdefault(key, []), rank)
+                    save_json(LP_FILE, lp_history)
+        except NotFoundError:
+            print(f"Account '{riot_id}' non trovato. Controlla nome, tag e regione.")
+            return None
+        except RiotAPIError as exc:
+            status = {"ok": False, "message": f"Aggiornamento non riuscito il {datetime.now():%d/%m %H:%M}: {exc}"}
+            print(status["message"])
+            if not puuid:
+                print("Nessun dato in cache per questo account: impossibile generare la dashboard.")
+                return None
+            print("Genero la dashboard con i dati gia' in cache.")
+        updates[key] = {"time": generated_at, "status": status}
+        save_json(UPDATES_FILE, updates)
+    else:
+        print(f"\n{riot_id}: non aggiornato da Riot, uso i dati salvati")
         if not puuid:
             print("Nessun dato in cache per questo account: impossibile generare la dashboard.")
             return None
-        print("Genero la dashboard con i dati gia' in cache.")
+        # Se l'account non e' piu' stato aggiornato da quando esiste updates.json vale l'ultima lettura del rank
+        last = updates.get(key) or {}
+        last_rank = (lp_history.get(key) or [{}])[-1]
+        generated_at = last.get("time") or last_rank.get("seen") or generated_at
+        status = last.get("status") or status
 
     matches = load_cached_matches(puuid)
     games, partners, players = build_games(matches, puuid, args.duo_games)
@@ -581,7 +602,6 @@ def update_account(account: dict, client: RiotClient | None, args: argparse.Name
         print(f"Livello stimato da {level['role']} ({level['games']} partite): {level['label']} "
               f"({level['lowLabel']} - {level['highLabel']}), {verdicts.get(level['verdict'], 'rank non disponibile')}, "
               f"win rate {level['winRate']:.0%} ({level['wrLow']:.0%}-{level['wrHigh']:.0%})")
-    generated_at = datetime.now().isoformat(timespec="seconds")
     payload = {
         "slug": account["slug"],
         "player": riot_id,
@@ -639,6 +659,9 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Genera le dashboard HTML delle Ranked Solo/Duo per uno o piu' account.")
     parser.add_argument("--riot-id", action="append", dest="riot_ids",
                         help='Riot ID, es. "Nome#TAG". Ripetibile. Default: RIOT_IDS nel file .env')
+    parser.add_argument("--refresh", action="append", metavar="RIOT_ID",
+                        help="Scarica da Riot solo questo account (ripetibile): gli altri restano nella dashboard "
+                             "con i dati gia' salvati. Deve essere uno degli account della dashboard.")
     parser.add_argument("--region", choices=REGIONS, default=os.environ.get("RIOT_REGION", "europe"),
                         help="Cluster regionale (default: RIOT_REGION nel .env, altrimenti europe)")
     parser.add_argument("--count", type=int, default=100,
@@ -678,6 +701,20 @@ def current_benchmarks(tier_file: dict) -> tuple[dict, dict | None, list[str]]:
     return tiers, calibration, stale
 
 
+def github_refresh_target() -> dict | None:
+    """Workflow che il tasto "Aggiorna" della dashboard deve avviare, se la pagina la genera GitHub Actions.
+
+    Generata in locale la pagina non ha il tasto: il workflow aggiornerebbe la copia online, non questa.
+    """
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    # es. EnricoLF/lol-dashboard/.github/workflows/aggiorna-dashboard.yml@refs/heads/main
+    workflow_ref = os.environ.get("GITHUB_WORKFLOW_REF", "")
+    if not repo or ".github/workflows/" not in workflow_ref:
+        return None
+    return {"repo": repo, "workflow": workflow_ref.split("@", 1)[0].rsplit("/", 1)[-1],
+            "ref": os.environ.get("GITHUB_REF_NAME") or "main"}
+
+
 def main() -> int:
     sys.stdout.reconfigure(errors="replace")
     load_dotenv(SCRIPT_DIR / ".env")  # prima di parse_args, che legge i default dal .env
@@ -700,19 +737,40 @@ def main() -> int:
               'oppure usa --riot-id "Nome#TAG".')
         return 1
 
+    # Account da scaricare da Riot: tutti, oppure solo quelli di --refresh (il tasto "Aggiorna" della dashboard)
+    to_fetch = accounts
+    if args.refresh:
+        wanted = set()
+        for raw in args.refresh:
+            try:
+                game_name, tag_line = parse_riot_id(raw)
+            except ValueError as exc:
+                print(exc)
+                return 1
+            wanted.add(f"{game_name}#{tag_line}".lower())
+        to_fetch = [a for a in accounts if a["key"] in wanted]
+        unknown = wanted - {a["key"] for a in to_fetch}
+        if unknown:
+            print(f"Non tra gli account della dashboard (RIOT_IDS): {', '.join(sorted(unknown))}. Nessun aggiornamento.")
+            return 1
+        print(f"Aggiorno da Riot solo: {', '.join(a['player'] for a in to_fetch)}")
+    fetched = {a["key"] for a in to_fetch}
+
     api_key = (args.api_key or os.environ.get("RIOT_API_KEY") or API_KEY).strip()
     client = RiotClient(api_key, args.region, CACHE_DIR) if api_key else None
     state = load_json(STATE_FILE, {})
     lp_history = load_json(LP_FILE, {})
+    updates = load_json(UPDATES_FILE, {})
     tier_file = load_json(BENCHMARK_FILE, {})
     tiers, calibration, stale_tiers = current_benchmarks(tier_file)
     ddragon = latest_ddragon_version()
 
     payloads, summaries = [], []
     try:
-        client = ensure_api_key(client, args.region, accounts[0])
+        client = ensure_api_key(client, args.region, to_fetch[0])
         for account in accounts:
-            result = update_account(account, client, args, state, lp_history, tiers, calibration)
+            result = update_account(account, client, args, state, lp_history, tiers, calibration,
+                                    updates, fetch=account["key"] in fetched)
             if result:
                 payloads.append(result[0])
                 summaries.append(result[1])
@@ -728,6 +786,7 @@ def main() -> int:
             "region": args.region,
             "duoGames": args.duo_games,
             "ddragon": ddragon,
+            "refresh": github_refresh_target(),
             "benchmarkDate": tier_file.get("generatedAt"),
             "staleTiers": stale_tiers,
             # scarto vittoria - sconfitta di ogni parametro e quota "migliore della squadra" per ruolo
@@ -757,7 +816,9 @@ def main() -> int:
         webbrowser.open((args.output_dir / DASHBOARD_FILE).resolve().as_uri())
     if not summaries:
         return 1
-    return 0 if len(summaries) == len(accounts) and all(s["status"]["ok"] for s in summaries) else 2
+    # l'esito conta solo per gli account aggiornati in questa esecuzione: gli altri ripetono quello di allora
+    fetched_ok = all(s["status"]["ok"] for s in summaries if s["player"].lower() in fetched)
+    return 0 if len(summaries) == len(accounts) and fetched_ok else 2
 
 
 if __name__ == "__main__":
