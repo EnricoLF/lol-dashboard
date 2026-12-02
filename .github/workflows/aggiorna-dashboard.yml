@@ -7,7 +7,12 @@
 #   secret    RIOT_API_KEY  la Personal API Key di Riot
 #   variabile RIOT_IDS      es. "Nome#TAG; Altro#TAG"
 #   variabile RIOT_REGION   es. "europe"
+#
+# Il tasto "Aggiorna" della dashboard avvia il workflow con riot_id = l'account aperto: si scaricano da Riot
+# solo le sue partite e il suo rank, gli altri account vengono rigenerati dai dati gia' salvati.
 name: Aggiorna dashboard
+# Il nome dell'esecuzione dice quale account aggiorna: la dashboard lo usa per riconoscere la sua
+run-name: ${{ inputs.riot_id && format('Aggiorna {0}', inputs.riot_id) || 'Aggiorna dashboard' }}
 
 on:
   schedule:
@@ -15,7 +20,15 @@ on:
     # ritardare o saltare. L'orario comunque non e' garantito: le esecuzioni possono slittare.
     - cron: "7,22,37,52 * * * *"
   workflow_dispatch:          # pulsante "Run workflow" per aggiornare subito
+    inputs:
+      riot_id:
+        description: "Aggiorna solo questo account (Nome#TAG). Vuoto = tutti"
+        required: false
+        default: ""
+        type: string
 
+# Un aggiornamento alla volta (salvano tutti nel ramo data). Se intanto ne arrivano altri GitHub ne tiene in
+# attesa solo l'ultimo: la dashboard, se il suo viene annullato cosi', segue quello che l'ha sostituito.
 concurrency:
   group: aggiorna-dashboard
   cancel-in-progress: false
@@ -64,9 +77,14 @@ jobs:
           RIOT_API_KEY: ${{ secrets.RIOT_API_KEY }}
           RIOT_IDS: ${{ vars.RIOT_IDS }}
           RIOT_REGION: ${{ vars.RIOT_REGION }}
+          ONLY_RIOT_ID: ${{ inputs.riot_id }}   # passato come variabile, mai dentro il comando
         run: |
           set +e
-          python lol_dashboard.py --output-dir site
+          if [ -n "$ONLY_RIOT_ID" ]; then
+            python lol_dashboard.py --output-dir site --refresh "$ONLY_RIOT_ID"
+          else
+            python lol_dashboard.py --output-dir site
+          fi
           code=$?
           # 2 = qualche account non aggiornato (es. Riot non raggiungibile): la pagina usa i dati gia' salvati
           # e mostra l'errore, quindi si pubblica lo stesso. 1 = nessuna pagina generata.

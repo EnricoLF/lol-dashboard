@@ -76,7 +76,7 @@
 
   /* Intestazione */
   header.top { display: flex; flex-wrap: wrap; gap: 16px; justify-content: space-between; align-items: center; margin-bottom: 18px; }
-  .identity { display: flex; gap: 16px; align-items: center; min-width: 0; }
+  .identity { display: flex; gap: 16px; align-items: center; min-width: 0; flex: 1 1 520px; }   /* lascia spazio al tasto Aggiorna */
   .avatar { width: 64px; height: 64px; border-radius: 50%; padding: 3px; flex: none;
     background: conic-gradient(from 210deg, var(--gold-text), #8a5e08, var(--gold-text)); box-shadow: 0 0 24px rgba(242, 193, 78, 0.25); }
   .avatar img, .avatar span { width: 100%; height: 100%; border-radius: 50%; display: block; background: var(--surface-2); object-fit: cover; }
@@ -87,6 +87,32 @@
   .accounts .acc .acc-main { border-radius: 999px 0 0 999px; }
   .accounts .acc .acc-new { border-radius: 0 999px 999px 0; border-left: 0; padding: 2px 9px; color: var(--text-2); }
   .accounts .acc.active .acc-main { border-color: var(--gold-text); color: var(--gold-text); background: var(--surface-3); font-weight: 600; }
+
+  /* Tasto Aggiorna: avvia su GitHub l'aggiornamento dell'account aperto */
+  .refresh { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 380px; margin-left: auto; }
+  .refresh-btn { display: inline-flex; align-items: center; gap: 8px; font: 600 13.5px var(--display); text-transform: uppercase; letter-spacing: .08em;
+    color: var(--gold-text); background: var(--surface-2); border: 1px solid rgba(242, 193, 78, .45); border-radius: 999px; padding: 8px 18px; cursor: pointer;
+    transition: border-color .15s, background .15s, box-shadow .15s; }
+  .refresh-btn:hover:not(:disabled), .refresh-btn:focus-visible { border-color: var(--gold-text); background: var(--surface-3); box-shadow: 0 0 16px rgba(242, 193, 78, .18); outline: none; }
+  .refresh-btn:disabled { cursor: progress; opacity: .8; }
+  .refresh-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  .refresh-btn.busy svg { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .refresh-msg { font-size: 12.5px; color: var(--text-2); text-align: right; min-height: 0; }
+  .refresh-msg.bad { color: var(--bad-text); }
+  .refresh-msg.good { color: var(--good-text); }
+  .refresh-msg a { white-space: nowrap; }
+  .token-sheet { width: min(560px, calc(100vw - 32px)); }
+  .token-sheet p, .token-sheet li { color: var(--text-2); line-height: 1.5; }
+  .token-sheet p { margin: 6px 0; }
+  .token-sheet ol { margin: 10px 0 14px; padding-left: 20px; }
+  .token-sheet li + li { margin-top: 6px; }
+  .token-sheet strong { color: var(--text); }
+  .token-sheet label { display: flex; flex-direction: column; gap: 6px; font: 600 11.5px var(--display); text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
+  .token-sheet input { font: 14px ui-monospace, Consolas, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 9px 11px; }
+  .token-sheet input:focus { border-color: var(--gold-text); outline: none; }
+  .token-err { color: var(--bad-text) !important; }
+  .token-actions { display: flex; justify-content: flex-end; margin-top: 14px; }
 
   /* Barra riepilogo (rank, ultime 10, campioni) */
   .strip { display: flex; flex-wrap: wrap; background: linear-gradient(180deg, #1c1b32, #17162a); border: 1px solid var(--line); border-radius: 6px; margin-bottom: 18px; overflow: hidden; }
@@ -365,6 +391,8 @@
   @media (max-width: 560px) { .lvl-seg { font-size: 0; } .lvl-big { font-size: 36px; } .sheet { padding: 20px 16px; } }
   @media (max-width: 560px) {
     h1 { font-size: 26px; }
+    .refresh { align-items: flex-start; margin-left: 0; }
+    .refresh-msg { text-align: left; }
     .tile.hero { grid-column: 1 / -1; }
     .filters select { min-width: 0; width: 100%; }
     .filters label { flex: 1 1 140px; }
@@ -373,7 +401,7 @@
     .strip-item { border-right: 0; border-bottom: 1px solid var(--line); }
   }
   @media (prefers-reduced-motion: reduce) {
-    .card, .radar .shape { animation: none; }
+    .card, .radar .shape, .refresh-btn.busy svg { animation: none; }
     .vbar .fill { transition: none; }
   }
 </style>
@@ -388,6 +416,13 @@
         <div class="sub" id="updated" style="margin:4px 0 0"></div>
         <div class="accounts" id="accounts" hidden></div>
       </div>
+    </div>
+    <div class="refresh" id="refresh" hidden>
+      <button type="button" class="refresh-btn" id="refresh-btn">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+        <span id="refresh-label">Aggiorna</span>
+      </button>
+      <div class="refresh-msg" id="refresh-msg" role="status" aria-live="polite"></div>
     </div>
   </header>
   <div class="strip" id="strip"></div>
@@ -595,6 +630,20 @@
   <dialog class="sheet" id="sheet" aria-labelledby="sheet-title">
     <button type="button" class="sheet-close" id="sheet-close" aria-label="Chiudi">×</button>
     <div id="sheet-body"></div>
+  </dialog>
+
+  <!-- Token GitHub per il tasto Aggiorna: si chiede una volta e resta solo in questo browser -->
+  <dialog class="sheet token-sheet" id="token-dialog" aria-labelledby="token-title">
+    <form id="token-form">
+      <button type="button" class="sheet-close" id="token-close" aria-label="Chiudi">×</button>
+      <div class="sheet-head"><h2 id="token-title">Collega GitHub per aggiornare</h2></div>
+      <div id="token-body"></div>
+      <p class="token-err" id="token-err" hidden></p>
+      <label>Token GitHub
+        <input type="password" id="token-input" autocomplete="off" spellcheck="false" placeholder="github_pat_…" required>
+      </label>
+      <div class="token-actions"><button type="submit" class="refresh-btn">Salva e aggiorna</button></div>
+    </form>
   </dialog>
 </div>
 
@@ -818,6 +867,11 @@
     $('footer').textContent = `Dati: Riot Games API (Match-V5, League-V4) · regione ${DATA.region} · partner duo: almeno ${DATA.duoGames} partite insieme. `
       + 'Questa dashboard non è approvata da Riot Games e non riflette le opinioni di Riot Games o di chiunque sia ufficialmente coinvolto nella produzione o nella gestione delle proprietà di Riot Games. '
       + 'Riot Games e tutte le proprietà associate sono marchi o marchi registrati di Riot Games, Inc.';
+    if (GH) {
+      $('refresh-btn').title = `Scarica subito da Riot le partite nuove e il rank di ${DATA.player}`;
+      if (getToken()) $('footer').append(' ', el('button', { type: 'button', class: 'link-btn', text: 'Scollega GitHub da questo browser',
+        onclick: (e) => { setToken(''); e.target.remove(); } }));
+    }
   }
 
   // ---------------------------------------------------------------- barra riepilogo
@@ -2322,6 +2376,157 @@
     renderMates(gs);
     renderRecent(gs);
     renderGuide();
+  }
+
+  // ---------------------------------------------------------------- tasto Aggiorna
+  // La pagina e' statica (GitHub Pages): il tasto avvia su GitHub il workflow che la rigenera, chiedendo di
+  // scaricare da Riot solo l'account aperto. GitHub lo permette solo con un token con permesso Actions in
+  // scrittura sul repository: chi ce l'ha lo incolla una volta e resta in questo browser, mai nella pagina.
+  const GH = ALL.refresh;   // { repo, workflow, ref }: presente solo se la pagina e' generata da GitHub Actions
+  const TOKEN_KEY = 'lol-dashboard-github-token';
+  let refreshing = false;
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const getToken = () => { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; } };
+  const setToken = (token) => {
+    try { if (token) localStorage.setItem(TOKEN_KEY, token); else localStorage.removeItem(TOKEN_KEY); } catch (e) { /* storage non disponibile */ }
+  };
+
+  // Richiesta all'API di GitHub sul repository della dashboard. Gli errori portano lo stato HTTP e il messaggio di GitHub.
+  async function github(path, { method = 'GET', body } = {}) {
+    let res;
+    try {
+      res = await fetch(`https://api.github.com/repos/${GH.repo}${path}`, {
+        method, cache: 'no-store', body: body && JSON.stringify(body),
+        headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${getToken()}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      });
+    } catch (e) {
+      throw Object.assign(new Error('GitHub non raggiungibile: controlla la connessione e riprova.'), { status: 0 });
+    }
+    const data = res.status === 204 ? null : await res.json().catch(() => null);
+    if (!res.ok) throw Object.assign(new Error((data && data.message) || `errore ${res.status}`), { status: res.status });
+    return data;
+  }
+
+  function setRefresh({ busy = false, text = '', tone = '', link } = {}) {
+    $('refresh-btn').disabled = busy;
+    $('refresh-btn').classList.toggle('busy', busy);
+    $('refresh-label').textContent = busy ? 'Aggiornamento…' : 'Aggiorna';
+    const msg = $('refresh-msg');
+    msg.className = 'refresh-msg' + (tone ? ' ' + tone : '');
+    msg.replaceChildren(text, ...(link ? [' · ', el('a', { href: link, target: '_blank', rel: 'noopener', text: 'dettagli su GitHub' })] : []));
+  }
+
+  function openTokenDialog(error = '') {
+    const [owner, name] = GH.repo.split('/');
+    const create = 'https://github.com/settings/personal-access-tokens/new?' + new URLSearchParams({
+      name: 'LoL Dashboard - Aggiorna', description: `Tasto Aggiorna della dashboard: avvia il workflow di ${GH.repo}`,
+      target_name: owner, expires_in: '366', actions: 'write' });
+    $('token-body').replaceChildren(
+      el('p', {}, document.createTextNode('La pagina è pubblicata da GitHub: per scaricare subito le partite nuove deve avviare l\'aggiornamento sul repository '),
+        el('strong', { text: GH.repo }), document.createTextNode(', e GitHub lo permette solo con un token. Basta farlo una volta: il token resta salvato in questo browser e non finisce nella pagina pubblica.')),
+      el('ol', {},
+        el('li', {}, el('a', { href: create, target: '_blank', rel: 'noopener', text: 'Apri la creazione del token su GitHub' }), document.createTextNode(': nome, scadenza (un anno) e permesso sono già compilati.')),
+        el('li', {}, document.createTextNode('In '), el('strong', { text: 'Repository access' }), document.createTextNode(' scegli '), el('strong', { text: 'Only select repositories' }),
+          document.createTextNode(' e seleziona '), el('strong', { text: name }), document.createTextNode('.')),
+        el('li', {}, document.createTextNode('Controlla che in Permissions ci sia '), el('strong', { text: 'Actions: Read and write' }), document.createTextNode(', poi premi '), el('strong', { text: 'Generate token' }), document.createTextNode('.')),
+        el('li', {}, document.createTextNode('Copia il token (inizia con github_pat_) e incollalo qui sotto.'))),
+      el('p', { class: 'muted', text: `Serve un account GitHub con accesso a ${GH.repo}. Senza token la dashboard si aggiorna comunque da sola ogni 15 minuti.` }));
+    $('token-err').hidden = !error;
+    $('token-err').textContent = error;
+    $('token-input').value = '';
+    $('token-dialog').showModal();
+    $('token-input').focus();
+  }
+
+  // Avvia l'aggiornamento dell'account aperto, ne segue l'esecuzione su GitHub e alla fine ricarica la pagina
+  async function startRefresh() {
+    if (refreshing) return;
+    if (!getToken()) { openTokenDialog(); return; }
+    refreshing = true;
+    const player = DATA.player;
+    const workflow = `/actions/workflows/${encodeURIComponent(GH.workflow)}`;
+    try {
+      setRefresh({ busy: true, text: `Avvio l'aggiornamento di ${player}…` });
+      // le esecuzioni gia' presenti, per riconoscere la nuova se GitHub non ne restituisce l'id
+      const listRuns = async () => ((await github(`${workflow}/runs?event=workflow_dispatch&per_page=20`)) || {}).workflow_runs || [];
+      const before = new Set((await listRuns()).map((r) => r.id));
+      const started = await github(`${workflow}/dispatches`, { method: 'POST', body: { ref: GH.ref, inputs: { riot_id: player } } });
+      let runId = started && started.workflow_run_id;
+      for (let i = 0; !runId && i < 20; i++) {
+        await sleep(3000);
+        const run = (await listRuns()).find((r) => !before.has(r.id) && r.display_title === `Aggiorna ${player}`);
+        runId = run && run.id;
+      }
+      if (!runId) throw new Error('GitHub non ha ancora avviato l\'aggiornamento: riprova tra qualche minuto.');
+      await followRun(runId, player);
+      await reloadWhenPublished();
+    } catch (err) {
+      refreshing = false;
+      if (err.status === 401) {
+        setToken('');
+        setRefresh();
+        openTokenDialog('Il token salvato non è più valido (scaduto o revocato): creane uno nuovo.');
+      } else if (err.status === 403 || err.status === 404) {
+        setToken('');
+        setRefresh();
+        openTokenDialog(`Questo token non può avviare l'aggiornamento: serve il permesso Actions "Read and write" sul repository ${GH.repo}.`);
+      } else {
+        setRefresh({ tone: 'bad', text: err.status === 422 ? `GitHub ha rifiutato la richiesta: ${err.message}` : err.message, link: err.url });
+      }
+    }
+  }
+
+  // Segue l'esecuzione fino alla fine. Se GitHub la annulla perche' nel frattempo ne e' arrivata un'altra
+  // (es. l'aggiornamento automatico di tutti gli account), segue quella, che aggiorna anche questo account.
+  async function followRun(runId, player) {
+    const t0 = Date.now();
+    for (;;) {
+      const run = await github(`/actions/runs/${runId}`);
+      if (run.status !== 'completed') {
+        const secs = Math.round((Date.now() - t0) / 1000);
+        setRefresh({ busy: true, link: run.html_url,
+          text: run.status === 'in_progress' ? `Scarico le partite di ${player}… ${secs} s (di solito meno di un minuto)` : `${player}: in coda su GitHub… ${secs} s` });
+        await sleep(4000);
+        continue;
+      }
+      if (run.conclusion === 'success') return;
+      if (run.conclusion === 'cancelled') {
+        const newer = ((await github(`/actions/workflows/${encodeURIComponent(GH.workflow)}/runs?per_page=10`)) || {}).workflow_runs || [];
+        const next = newer.filter((r) => r.id > runId).pop();   // l'elenco va dalla piu' recente: la prima avviata dopo
+        if (next) { runId = next.id; continue; }
+      }
+      throw Object.assign(new Error(`Aggiornamento di ${player} non riuscito.`), { url: run.html_url });
+    }
+  }
+
+  // GitHub Pages pubblica la pagina nuova alla fine dell'esecuzione: la si attende (al massimo ~30 s) e si ricarica
+  async function reloadWhenPublished() {
+    setRefresh({ busy: true, tone: 'good', text: 'Fatto: carico la pagina aggiornata…' });
+    for (let i = 0; i < 10; i++) {
+      try {
+        const html = await (await fetch(location.pathname, { cache: 'reload' })).text();
+        const m = html.match(/"generatedAt":"([^"]+)"/);   // il primo e' quello della pagina
+        if (m && m[1] !== ALL.generatedAt) break;
+      } catch (e) { /* rete: riprovo */ }
+      await sleep(3000);
+    }
+    location.reload();
+  }
+
+  if (GH) {
+    $('refresh').hidden = false;
+    $('refresh-btn').addEventListener('click', startRefresh);
+    $('token-close').addEventListener('click', () => $('token-dialog').close());
+    $('token-dialog').addEventListener('click', (e) => { if (e.target === $('token-dialog')) $('token-dialog').close(); });
+    $('token-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const token = $('token-input').value.trim();
+      if (!token) return;
+      setToken(token);
+      $('token-dialog').close();
+      renderHeader();   // compare "Scollega GitHub" nel piè di pagina
+      startRefresh();
+    });
   }
 
   // ---------------------------------------------------------------- avvio e cambio account
